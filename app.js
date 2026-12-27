@@ -17,17 +17,6 @@ const OPTIONS = {
 
 const SUMMARY_LABELS = { beide: 'Dag & avond', dag: 'Overdag', avond: 'Avond', nee: 'Kan helaas niet' };
 
-// Lijniconen voor het programma (24×24, lijndikte via CSS-kleur).
-const ICONS = {
-  glasses:
-    '<path d="M7 3h4l-.5 6a2.5 2.5 0 0 1-3 0L7 3zM9 10v8M7 18h4M13 3h4l-.5 6a2.5 2.5 0 0 1-3 0L13 3zM15 10v8M13 18h4"/>',
-  rings: '<circle cx="9" cy="14" r="5"/><circle cx="15" cy="14" r="5"/><path d="M10.5 5.5 12 4l1.5 1.5L12 8z"/>',
-  cake: '<path d="M5 20h14M6 20v-6h12v6M8 14v-4h8v4M12 10V7M12 7c-.8-.7-.8-1.8 0-3 .8 1.2.8 2.3 0 3z"/>',
-  dinner: '<circle cx="12" cy="13" r="5.5"/><path d="M4 4v5a1.5 1.5 0 0 0 1.5 1.5V20M5.5 4v4M20 4c-1.5 1-2 3-2 6h2v10"/>',
-  music: '<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>',
-  moon: '<path d="M19 15.5A7.5 7.5 0 1 1 10.5 5a6 6 0 0 0 8.5 10.5z"/>',
-};
-
 const $ = (selector, root = document) => root.querySelector(selector);
 
 const escapeHtml = (value = '') =>
@@ -44,6 +33,32 @@ function personalize(text, plural) {
     : { jij: 'jij', wilt: 'wilt', mag: 'mag', bent: 'bent' };
   return text.replace(/\{(\w+)\}/g, (match, key) => words[key] ?? match);
 }
+
+// Van elke foto staan lichte versies in assets/w (480 en 960 breed); de browser kiest wat past bij het scherm.
+// Bestaat zo'n versie niet (een net toegevoegde foto), dan valt de site terug op het origineel.
+function picture(src, { alt = '', sizes = '100vw', style = '', widths = [480, 960], eager = false } = {}) {
+  const base = src.replace('assets/', 'assets/w/').replace(/\.\w+$/, '');
+  const srcset = widths.map((w) => `${base}-${w}.webp ${w}w`).join(', ');
+  return `<img src="${base}-960.webp" srcset="${srcset}" sizes="${sizes}" alt="${escapeHtml(alt)}"${eager ? '' : ' loading="lazy"'} decoding="async"${style ? ` style="${style}"` : ''} draggable="false" onerror="this.onerror=null;this.removeAttribute('srcset');this.src='${src}'">`;
+}
+
+// De tijd van nu. Met ?nu=2027-06-25T16:30 in de link bekijk je de site alsof het dat moment is.
+const pretend = Date.parse(`${new URLSearchParams(location.search).get('nu') ?? ''}${CONTENT.utcOffset}`);
+const shift = Number.isNaN(pretend) ? 0 : pretend - Date.now();
+const now = () => Date.now() + shift;
+
+// Een tijd uit het programma als moment op de trouwdag (24:00 is middernacht aan het eind van de dag).
+const moment = (time) => {
+  const [h, m] = time.split(':').map(Number);
+  return Date.parse(`${CONTENT.date}T00:00:00${CONTENT.utcOffset}`) + (h * 60 + m) * 60_000;
+};
+
+// Na de reactiedatum past de site zich aan: reageren kan nog, een gegeven antwoord wijzigen niet meer.
+const deadlinePassed = () => {
+  const months = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+  const [day, month, year] = CONTENT.rsvpDeadline.split(' ');
+  return now() > new Date(year, months.indexOf(month), Number(day) + 1).getTime();
+};
 
 /* ---------- Start ---------- */
 
@@ -89,9 +104,16 @@ async function init() {
 async function setupEnvelope(invitationLoading) {
   const envelope = $('#envelope');
   if (!envelope) return document.body.classList.remove('is-sealed'); // het vangnet heeft hem al weggehaald
+  // Achter een dichte envelop is de pagina ook met toetsenbord en schermlezer nog niet bereikbaar.
+  const behind = [$('.hero'), $('#invitation')];
+  const unseal = () => {
+    document.body.classList.remove('is-sealed');
+    behind.forEach((el) => (el.inert = false));
+    $('meta[name="theme-color"]').content = '#f7f2ea';
+  };
   const remove = () => {
     envelope.remove();
-    document.body.classList.remove('is-sealed');
+    unseal();
   };
 
   let opened = false;
@@ -99,9 +121,13 @@ async function setupEnvelope(invitationLoading) {
     opened = sessionStorage.getItem('envelope-opened') === '1';
   } catch {}
   if (opened) return remove();
+  behind.forEach((el) => (el.inert = true));
 
   invitationLoading.then((invitation) => {
-    if (invitation) $('#envelope-name').textContent = `voor ${invitation.greeting || joinNames(invitation.guests)}`;
+    if (!invitation) return;
+    const name = $('#envelope-name');
+    name.textContent = `voor ${invitation.greeting || joinNames(invitation.guests)}`;
+    name.classList.toggle('is-long', name.textContent.length > 34);
   });
 
   // Lukt het opbouwen niet (of duurt het te lang), dan gaat de gast zonder envelop door naar de uitnodiging.
@@ -156,13 +182,15 @@ async function setupEnvelope(invitationLoading) {
     later(() => fillWithSunset(1), 2900);
     // de zonsondergang met jullie namen blijft even rustig in beeld
     later(flyNames, 6800);
-    later(() => fillWithSunset(1.06), 6800);
-    step('fade', 7200);
-    later(() => document.body.classList.remove('is-sealed'), 7800);
+    // de zonsondergang zakt naar zijn plek onderin de hero; pas als hij daar precies ligt, verdwijnt de envelop
+    step('settle', 6800);
+    later(settleSunset, 6800);
+    step('fade', 9400);
+    later(unseal, 7800);
     later(() => {
       light.stop();
       remove();
-    }, 10000);
+    }, 10600);
   };
 
   // De camera gaat de envelop in: de zonsondergang vult daarna het hele scherm.
@@ -180,6 +208,36 @@ async function setupEnvelope(invitationLoading) {
     $('.env-inside-date').style.fontSize = `${12 / scale}px`;
     scene.style.transformOrigin = '0 0';
     scene.style.transform = `translate(${innerWidth / 2 - sr.left - cx * scale}px, ${innerHeight / 2 - sr.top - cy * scale}px) scale(${scale})`;
+  };
+
+  // Legt de zonsondergang uit de envelop exact over dezelfde foto in de hero.
+  const settleSunset = () => {
+    const scene = $('.env-scene');
+    const inside = $('.env-inside');
+    const from = $('img', inside);
+    const to = $('.hero-sea img');
+    const sr = $('#env-stage').getBoundingClientRect();
+    const tr = to.getBoundingClientRect();
+    // waar ligt de foto zelf binnen een vak met object-fit: cover?
+    const cover = (img, width, height) => {
+      const scale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
+      const [px, py] = getComputedStyle(img).objectPosition.split(' ').map((v) => parseFloat(v) / 100);
+      return { scale, x: (width - img.naturalWidth * scale) * px, y: (height - img.naturalHeight * scale) * py };
+    };
+    if (!from.naturalWidth || !to.naturalWidth) return;
+    const a = cover(from, inside.offsetWidth, inside.offsetHeight);
+    const b = cover(to, to.offsetWidth, to.offsetHeight);
+    const k = b.scale / a.scale;
+    // toon de foto nu zonder uitsnede, zodat hij ook aan de zijkanten precies aansluit
+    Object.assign(from.style, {
+      position: 'absolute',
+      maxWidth: 'none',
+      left: `${a.x}px`,
+      top: `${a.y}px`,
+      width: `${from.naturalWidth * a.scale}px`,
+      height: `${from.naturalHeight * a.scale}px`,
+    });
+    scene.style.transform = `translate(${tr.left + b.x - sr.left - (inside.offsetLeft + a.x) * k}px, ${tr.top + b.y - sr.top - (inside.offsetTop + a.y) * k}px) scale(${k})`;
   };
 
   // De namen op de zonsondergang schuiven naar hun plek bovenaan de site en kleuren mee van wit naar inkt.
@@ -243,6 +301,15 @@ function prepareMusic(src) {
   const audio = new Audio(src);
   audio.preload = 'auto';
   audio.setAttribute('playsinline', '');
+  // Zolang het geluid speelt, staat er een knopje om het uit (of weer aan) te zetten.
+  const button = $('#sound');
+  const done = () => (button.hidden = true);
+  audio.addEventListener('playing', () => (button.hidden = false));
+  audio.addEventListener('ended', done);
+  button.addEventListener('click', () => {
+    audio.muted = !audio.muted;
+    button.setAttribute('aria-pressed', String(!audio.muted));
+  });
   return {
     play() {
       try {
@@ -255,6 +322,7 @@ function prepareMusic(src) {
     },
     stop() {
       audio.pause();
+      done();
     },
   };
 }
@@ -293,7 +361,7 @@ async function showInvitation(invitation) {
   $('#greeting').textContent = `Lieve ${invitation.greeting || joinNames(invitation.guests)}`;
   if (!isDay) {
     $('.hero-lead').textContent = 'Wij gaan trouwen en geven een feest!';
-    $('#hero-place').textContent = `Strandclub Witsand · vanaf ${eveningStart}`;
+    $('#hero-place').innerHTML = `<span>Strandclub Witsand</span> <span>vanaf ${eveningStart}</span>`;
   }
   $('#scroll-cue').hidden = false;
 
@@ -302,9 +370,13 @@ async function showInvitation(invitation) {
   main.hidden = false;
 
   startCountdown(isDay);
+  followProgram();
   setupReveal();
-  setupFloatingRsvp();
+  setupSun();
+  setupDock();
   setupSwipe();
+  setupViewer();
+  setupCopy();
 
   loadRsvp(invitation);
 }
@@ -331,31 +403,23 @@ async function loadRsvp(invitation) {
 
 /* ---------- Secties ---------- */
 
-function photoHtml(src, className, emptyLabel, focus) {
-  if (!src && !CONTENT.showPhotoPlaceholders) return '';
-  const style = focus ? ` style="object-position:${focus.position};transform-origin:${focus.position};transform:scale(${focus.zoom ?? 1})"` : '';
-  return `
-    <figure class="photo ${className} reveal">
-      ${src ? `<img src="${src}" alt="Maaike en Bas" loading="lazy"${style}>` : `<figcaption class="photo-empty">${emptyLabel}</figcaption>`}
-    </figure>`;
-}
-
 // Gestileerde zon: een cirkel met fijne stralen eromheen, met de foto in het midden.
 function sunPhotoHtml(src, focus) {
+  return `
+    <div class="photo-sun reveal">
+      ${sunRays()}
+      <figure class="photo-sun-disc">${picture(src, { alt: 'Maaike en Bas', sizes: '280px', style: `object-position:${focus.position};transform:scale(${focus.zoom ?? 1})` })}</figure>
+    </div>`;
+}
+
+function sunRays() {
   const rays = Array.from({ length: 48 }, (_, i) => {
     const angle = (i / 48) * Math.PI * 2;
     const outer = i % 2 ? 86 : 95;
     const p = (r) => `${(Math.cos(angle) * r).toFixed(2)} ${(Math.sin(angle) * r).toFixed(2)}`;
     return `M${p(77)}L${p(outer)}`;
   }).join('');
-  return `
-    <div class="photo-sun reveal">
-      <svg class="sun-rays" viewBox="-100 -100 200 200" aria-hidden="true">
-        <circle r="72" fill="none" />
-        <path d="${rays}" />
-      </svg>
-      ${photoHtml(src, 'photo-sun-disc', 'Foto<br>jullie samen', focus)}
-    </div>`;
+  return `<svg class="sun-rays" viewBox="-100 -100 200 200" aria-hidden="true"><circle r="72" /><path d="${rays}" /></svg>`;
 }
 
 // Vraagt gasten onder de uitnodigingstekst om het RSVP-formulier onderaan in te vullen.
@@ -373,15 +437,11 @@ function renderSections(invitation, plural) {
   const { venue, dresscode } = CONTENT;
 
   return `
-    <section class="section" id="aftellen">
-      <div class="section-inner reveal">
-        <p class="eyebrow">Nog even geduld</p>
-        <div class="countdown" id="countdown">
-          <div><strong data-unit="days">0</strong><span>Dagen</span></div>
-          <div><strong data-unit="hours">0</strong><span>Uur</span></div>
-          <div><strong data-unit="minutes">0</strong><span>Minuten</span></div>
-          <div><strong data-unit="seconds">0</strong><span>Seconden</span></div>
-        </div>
+    <section class="count" id="aftellen" aria-labelledby="count-title">
+      <div class="reveal">
+        <p class="count-lead" id="count-title">Nog even geduld</p>
+        <p class="count-days"><strong data-unit="days">0</strong><span>dagen</span></p>
+        <p class="count-clock" aria-hidden="true"><b data-unit="hours">00</b> uur <b data-unit="minutes">00</b> min <b data-unit="seconds">00</b> sec</p>
       </div>
     </section>
 
@@ -393,73 +453,57 @@ function renderSections(invitation, plural) {
           <p class="lead">${escapeHtml(personalize(CONTENT.intro[invitation.type], plural))}</p>
         </div>
         ${sunPhotoHtml(CONTENT.photos.portrait, CONTENT.photos.portraitFocus)}
-        <p class="rsvp-prompt reveal">${rsvpPrompt(plural)}</p>
+        ${deadlinePassed() ? '' : `<p class="rsvp-prompt reveal">${rsvpPrompt(plural)}</p>`}
       </div>
     </section>
 
-    <section class="section section-tint" id="programma">
-      <div class="section-inner section-wide">
-        <div class="reveal">
-          <p class="eyebrow">Programma</p>
-          <h2 class="title">${isDay ? 'De dag' : 'De avond'}</h2>
-        </div>
-        <ol class="timeline">
-          ${program
-            .map(
-              (item) => `
-            <li class="reveal${item.photo ? ' has-photo' : ''}">
-              ${item.photo ? `<figure class="timeline-photo"><img src="${item.photo}" alt="" loading="lazy"></figure>` : ''}
-              <div class="timeline-text">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[item.icon] ?? ''}</svg>
-                <time>${item.time}</time>
-                <h3>${escapeHtml(item.title)}</h3>
-                <p>${escapeHtml(item.text)}</p>
-              </div>
-            </li>`,
-            )
-            .join('')}
-        </ol>
-      </div>
-    </section>
+    ${renderProgram(program, isDay)}
 
-    <section class="section" id="locatie">
-      <div class="section-inner reveal">
+    <section class="place" id="locatie">
+      <figure class="place-photo reveal-photo">${picture(venue.photo, { alt: `Het strand bij ${venue.name}`, sizes: '(min-width: 900px) 50vw, 100vw' })}</figure>
+      <div class="place-text reveal">
         <p class="eyebrow">Locatie</p>
-        <h2 class="venue-name">${escapeHtml(venue.name)}</h2>
+        <h2 class="title">${escapeHtml(venue.name)}</h2>
         <address class="venue-address">${venue.address.map(escapeHtml).join('<br>')}</address>
-        ${venue.siteUrl ? `<p class="venue-site"><a href="${venue.siteUrl}" target="_blank" rel="noopener">${escapeHtml(venue.siteUrl.replace(/^https?:\/\/(www\.)?|\/$/g, ''))}</a></p>` : ''}
-        <svg class="horizon" viewBox="0 0 300 40" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
-          <path d="M120 30a30 30 0 0 1 60 0" /><path d="M0 30h300" /><path d="M60 36h180" opacity=".6" />
-        </svg>
-        <a class="button button-ghost" href="${venue.mapsUrl}" target="_blank" rel="noopener">Route plannen</a>
+        <div class="place-actions">
+          <a class="button" href="${venue.mapsUrl}" target="_blank" rel="noopener">Route plannen</a>
+          <button class="text-link" type="button" data-copy="${escapeHtml([venue.name, ...venue.address].join(', '))}">Kopieer adres</button>
+          ${venue.siteUrl ? `<a class="text-link" href="${venue.siteUrl}" target="_blank" rel="noopener">${escapeHtml(venue.siteUrl.replace(/^https?:\/\/(www\.)?|\/$/g, ''))}</a>` : ''}
+        </div>
       </div>
     </section>
 
     <section class="section section-tint" id="dresscode">
+      <div class="relief relief-leaf" aria-hidden="true"></div>
       <div class="section-inner reveal">
         <p class="eyebrow">Dresscode</p>
         <h2 class="title"><em>${escapeHtml(dresscode.title)}</em></h2>
         <p class="lead">${escapeHtml(dresscode.text)}</p>
-        <div class="swatches">
-          ${dresscode.colors.map((color) => `<span class="swatch"><i style="background:${color.hex}"></i>${escapeHtml(color.name)}</span>`).join('')}
-        </div>
+        ${
+          dresscode.colors.length
+            ? `<p class="swatches-label">${escapeHtml(dresscode.colorsLabel)}</p>
+        <ul class="swatches" aria-label="${escapeHtml(dresscode.colorsLabel)}">
+          ${dresscode.colors.map((color) => `<li style="--c:${color.hex}"><span>${escapeHtml(color.name)}</span></li>`).join('')}
+        </ul>`
+            : ''
+        }
       </div>
     </section>
 
-    ${photoHtml(CONTENT.photos.landscape, 'photo-wide', 'Foto<br>jullie op het strand')}
+    <figure class="photo-wide reveal-photo">${picture(CONTENT.photos.landscape, { alt: 'Maaike en Bas op het strand', widths: [960, 2000] })}</figure>
 
     ${renderMoments()}
 
     <section class="section" id="info">
       <div class="section-inner reveal">
-        <p class="eyebrow">Goed om te weten</p>
         <h2 class="title">Vragen</h2>
         <div class="faq">
           ${CONTENT.faq
+            .filter((item) => !item.wacht)
             .map(
               (item) => `
             <details>
-              <summary>${escapeHtml(item.q)}</summary>
+              <summary><h3>${escapeHtml(item.q)}</h3></summary>
               <p>${escapeHtml(item.a)}</p>
               ${item.links ? `<p class="faq-links">${item.links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${escapeHtml(l.label)}</a>`).join('')}</p>` : ''}
             </details>`,
@@ -471,18 +515,82 @@ function renderSections(invitation, plural) {
 
     <section class="section section-tint" id="rsvp">
       <div class="section-inner reveal">
-        <p class="eyebrow">RSVP</p>
         <h2 class="title">${plural ? 'Vieren jullie met ons mee?' : 'Vier je met ons mee?'}</h2>
-        <p class="lead">Laat het ons uiterlijk ${CONTENT.rsvpDeadline} weten.</p>
+        <p class="lead" id="rsvp-lead">${deadlinePassed() ? 'De reactiedatum is voorbij, maar we horen het nog graag zo snel mogelijk.' : `Laat het ons uiterlijk ${CONTENT.rsvpDeadline} weten.`}</p>
       </div>
       <div class="rsvp-card" id="rsvp-card"></div>
     </section>
 
     <footer class="footer">
+      <div class="relief relief-shell" aria-hidden="true"></div>
+      <p class="footer-bye">Tot dan!</p>
       <p class="lettering" role="img" aria-label="${escapeHtml(CONTENT.couple)}"></p>
       <p class="eyebrow">25 · 06 · 2027</p>
+      <a class="text-link" href="#top">Terug naar boven</a>
       <p class="credits">Strandgeluid: Beeld en Geluid (<a href="https://commons.wikimedia.org/wiki/File:De_branding_aan_het_strand_-_SoundCloud_-_Beeld_en_Geluid.ogg" target="_blank" rel="noopener">branding</a>, <a href="https://commons.wikimedia.org/wiki/File:Spelen_van_kinderen_aan_het_strand_-_SoundCloud_-_Beeld_en_Geluid.ogg" target="_blank" rel="noopener">strand</a>), CC BY-SA 3.0</p>
     </footer>`;
+}
+
+// Het programma loopt als één dag van ochtendzand via avondrood naar de sterrennacht.
+function renderProgram(program, isDay) {
+  const text = (item) => `
+    <p class="now-badge" hidden>Nu</p>
+    <time datetime="${CONTENT.date}T${item.time === '24:00' ? '23:59' : item.time}">${item.time}</time>
+    <h3>${escapeHtml(item.title)}</h3>
+    <p>${escapeHtml(item.text)}</p>`;
+  const sunset = program.find((item) => item.kind === 'zonsondergang');
+  const night = program.find((item) => item.kind === 'nacht');
+  // sterren: elke keer dezelfde hemel, dichter bovenin en niet achter de tekst
+  let seed = 25062027;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const stars = Array.from({ length: 150 }, () => {
+    const x = random() * 100;
+    const y = random() ** 1.5 * 100;
+    const size = 0.45 + random() ** 4 * 1.3;
+    const behindText = y > 24 && y < 88 ? (x > 34 && x < 66 ? 'all' : x > 8 && x < 92 ? 'phone' : '') : '';
+    if (behindText === 'all') return '';
+    const twinkle = size > 0.8 ? ` twinkle" style="animation-delay:-${(random() * 5).toFixed(1)}s` : '';
+    return `<circle cx="${x.toFixed(1)}%" cy="${y.toFixed(1)}%" r="${size.toFixed(2)}" opacity="${(0.3 + random() * 0.7).toFixed(2)}" class="${behindText}${twinkle}" />`;
+  }).join('');
+  return `
+    <section class="day${isDay ? '' : ' day-evening'}" id="programma">
+      <div class="day-sun" id="day-sun" aria-hidden="true">${sunRays()}</div>
+      <div class="day-head reveal">
+        <p class="eyebrow">Programma</p>
+        <h2 class="title">${isDay ? 'De dag' : 'De avond'}</h2>
+      </div>
+      <div class="day-track">
+        <div class="day-line" aria-hidden="true"></div>
+        <ol class="timeline">
+          ${program
+            .filter((item) => !item.kind)
+            .map(
+              (item) => `
+            <li data-time="${item.time}">
+              ${item.photo ? `<figure class="reveal-photo">${picture(item.photo, { sizes: '(min-width: 820px) 440px, 100vw' })}</figure>` : ''}
+              <div class="moment-text reveal">${text(item)}</div>
+            </li>`,
+            )
+            .join('')}
+        </ol>
+      </div>
+      ${
+        sunset
+          ? `<div class="dusk" data-time="${sunset.time}">
+        ${picture(sunset.photo, { sizes: '100vw' })}
+        <div class="moment-text reveal">${text(sunset)}</div>
+      </div>`
+          : ''
+      }
+      ${
+        night
+          ? `<div class="night" data-time="${night.time}">
+        <svg class="stars" aria-hidden="true">${stars}</svg>
+        <div class="moment-text reveal"><i class="moon reveal" aria-hidden="true"></i>${text(night)}</div>
+      </div>`
+          : ''
+      }
+    </section>`;
 }
 
 function renderMoments() {
@@ -490,25 +598,29 @@ function renderMoments() {
   if (!moments?.items.length) return '';
   return `
     <section class="section section-tint" id="momenten">
-      <div class="section-inner reveal">
-        <p class="eyebrow">Wij samen</p>
-        <h2 class="title">${escapeHtml(moments.title)}</h2>
+      <div class="story">
+        <div class="story-head reveal">
+          <p class="eyebrow">Wij samen</p>
+          <h2 class="title">${escapeHtml(moments.title)}</h2>
+          <p class="swipe-intro">${escapeHtml(CONTENT.match?.intro)}</p>
+        </div>
         ${renderMatch()}
-        <p class="lead">${escapeHtml(moments.intro)}</p>
+        <p class="lead story-lead reveal">${escapeHtml(moments.intro)}</p>
       </div>
-      <ul class="polaroids">
+      <ul class="polaroids" id="polaroids">
         ${moments.items
           .map(
-            (item) => `
-          <li class="polaroid">
-            <figure>
-              <span class="polaroid-photo"><img src="${item.src}" alt="${escapeHtml(item.alt ?? item.caption ?? 'Maaike en Bas')}" loading="lazy" style="object-position:${item.position ?? '50% 50%'}${item.zoom ? `;transform:scale(${item.zoom})` : ''}"></span>
-              ${item.caption ? `<figcaption>${escapeHtml(item.caption)}</figcaption>` : ''}
-            </figure>
+            (item, i) => `
+          <li>
+            <button class="polaroid" type="button" data-photo="${i}" aria-label="Bekijk foto ${i + 1} van ${moments.items.length} groot">
+              <span class="polaroid-photo">${picture(item.src, { alt: item.alt ?? item.caption ?? 'Maaike en Bas', sizes: '(min-width: 820px) 250px, 66vw', style: `object-position:${item.position ?? '50% 50%'}${item.zoom ? `;transform:scale(${item.zoom})` : ''}` })}</span>
+              ${item.caption ? `<span class="polaroid-caption">${escapeHtml(item.caption)}</span>` : ''}
+            </button>
           </li>`,
           )
           .join('')}
       </ul>
+      <p class="polaroids-count" id="polaroids-count" aria-hidden="true"></p>
     </section>`;
 }
 
@@ -520,7 +632,7 @@ function renderMatch() {
     .map(
       (p, i) => `
         <article class="swipe-card" data-index="${i}" aria-label="Profiel van ${escapeHtml(p.name)}"${i ? ' aria-hidden="true"' : ''}>
-          <img src="${p.photo}" alt="" loading="lazy" style="object-position:${p.position ?? '50% 50%'}${p.zoom ? `;transform:scale(${p.zoom});transform-origin:${p.position ?? '50% 50%'}` : ''}" draggable="false">
+          ${picture(p.photo, { sizes: '360px', widths: [480, 960], style: `object-position:${p.position ?? '50% 50%'}${p.zoom ? `;transform:scale(${p.zoom});transform-origin:${p.position ?? '50% 50%'}` : ''}` })}
           <span class="swipe-stamp swipe-stamp-yes" aria-hidden="true">Ja!</span>
           <span class="swipe-stamp swipe-stamp-no" aria-hidden="true">Nee</span>
           <div class="swipe-info">
@@ -531,21 +643,20 @@ function renderMatch() {
           </div>
         </article>`,
     )
-    .reverse() // het eerste profiel ligt bovenop
     .join('');
   return `
     <div class="swipe" id="swipe">
-      <p class="swipe-intro">${escapeHtml(match.intro)}</p>
       <div class="swipe-deck">
         ${cards}
         <div class="swipe-toast" aria-hidden="true"><span class="swipe-toast-text"></span><small>Maaike &amp; Bas</small></div>
         <div class="swipe-match" hidden>
           <div class="swipe-match-photos" aria-hidden="true">
-            ${match.profiles.map((p) => `<img src="${p.photo}" alt="" style="object-position:${p.position ?? '50% 50%'}">`).join('')}
+            ${sunRays()}
+            ${match.profiles.map((p) => `<span>${picture(p.photo, { sizes: '220px', style: `object-position:${p.position ?? '50% 50%'}${p.zoom ? `;transform:scale(${p.zoom * 1.25});transform-origin:${p.position}` : ''}` })}</span>`).join('')}
           </div>
           <p class="swipe-match-title">${escapeHtml(match.title)}</p>
           <p class="swipe-match-text">${escapeHtml(match.text)}</p>
-          <button type="button" class="swipe-again">Nog een keer swipen</button>
+          <button type="button" class="swipe-again text-link">Nog een keer swipen</button>
         </div>
       </div>
       <div class="swipe-controls">
@@ -641,14 +752,13 @@ function setupSwipe() {
     note.hidden = false;
     note.textContent = '';
     lefts = 0;
-    root.querySelectorAll('.swipe-card').forEach((card, i, all) => {
+    root.querySelectorAll('.swipe-card').forEach((card, i) => {
       card.hidden = false;
       card.classList.remove('is-gone', 'is-flying', 'is-shaking');
       card.style.transform = '';
       card.style.removeProperty('--yes');
       card.style.removeProperty('--no');
-      // de eerste in de lijst (het laatste profiel) ligt onderop
-      if (i === all.length - 1) card.removeAttribute('aria-hidden');
+      if (i === 0) card.removeAttribute('aria-hidden');
       else card.setAttribute('aria-hidden', 'true');
     });
   });
@@ -723,25 +833,100 @@ function setupSwipe() {
 }
 
 // Daggasten tellen af naar de ontvangst, avondgasten naar het begin van het avondfeest.
+// Op de dag zelf en daarna past de tekst zich aan.
 function startCountdown(isDay) {
-  const first = CONTENT.program.find((item) => isDay || !item.dagOnly);
-  const wedding = new Date(`${CONTENT.date}T${first.time}:00${CONTENT.utcOffset}`);
-  const cells = Object.fromEntries([...document.querySelectorAll('[data-unit]')].map((el) => [el.dataset.unit, el]));
+  const start = moment(CONTENT.program.find((item) => isDay || !item.dagOnly).time);
+  const today = moment('00:00');
+  const end = moment('24:00');
+  const root = $('#aftellen');
+  const unit = (name) => $(`[data-unit="${name}"]`, root);
+  let timer;
 
   const tick = () => {
-    const left = Math.max(0, wedding - Date.now());
-    const values = {
-      days: Math.floor(left / 86_400_000),
-      hours: Math.floor(left / 3_600_000) % 24,
-      minutes: Math.floor(left / 60_000) % 60,
-      seconds: Math.floor(left / 1000) % 60,
-    };
-    for (const [unit, value] of Object.entries(values)) {
-      cells[unit].textContent = unit === 'days' ? value : String(value).padStart(2, '0');
+    const left = start - now();
+    if (left <= 0) {
+      clearInterval(timer);
+      const over = now() >= end;
+      $('#count-title').textContent = over ? 'Op 25 juni 2027 zeiden wij' : 'Vandaag zeggen wij';
+      $('.count-days', root).innerHTML = '<strong><em>ja!</em></strong>';
+      $('.count-clock', root).hidden = true;
+      // op de dag zelf staat het programma voorop, erna de foto's
+      $('#uitnodiging').hidden = true;
+      if (over) {
+        for (const id of ['programma', 'locatie', 'dresscode', 'info', 'rsvp']) $(`#${id}`).hidden = true;
+        $('.hero-lead').textContent = 'Wij zijn getrouwd!';
+      }
+      return;
     }
+    const days = Math.floor(left / 86_400_000);
+    if (now() >= today) $('#count-title').textContent = 'Vandaag is het zover!';
+    $('.count-days', root).hidden = days === 0;
+    unit('days').textContent = days;
+    unit('days').nextElementSibling.textContent = days === 1 ? 'dag' : 'dagen';
+    unit('hours').textContent = String(Math.floor(left / 3_600_000) % 24).padStart(2, '0');
+    unit('minutes').textContent = String(Math.floor(left / 60_000) % 60).padStart(2, '0');
+    unit('seconds').textContent = String(Math.floor(left / 1000) % 60).padStart(2, '0');
   };
+  timer = setInterval(tick, 1000);
   tick();
-  setInterval(tick, 1000);
+}
+
+// Op de trouwdag zelf krijgt het onderdeel dat bezig is het label "Nu".
+function followProgram() {
+  const items = [...document.querySelectorAll('#programma [data-time]')];
+  const update = () => {
+    const busy = now() < moment('24:00') ? items.filter((el) => moment(el.dataset.time) <= now()).at(-1) : null;
+    items.forEach((el) => ($('.now-badge', el).hidden = el !== busy));
+  };
+  update();
+  setInterval(update, 30_000);
+}
+
+// Eén zon loopt met het scrollen mee langs de lijn van het programma, buigt aan het eind af
+// en zakt precies in de zon op de foto van de zonsondergang.
+function setupSun() {
+  const sun = $('#day-sun');
+  const track = $('.day-track');
+  const line = $('.day-line');
+  const photo = $('.dusk img');
+  if (!sun || !photo) return;
+  // Maten van assets/sfeer-zonsondergang.jpg en de plek van de zon daarop. Vast, want de foto laadt pas als hij in de buurt komt.
+  const PHOTO = { width: 1058, height: 1400, sunX: 0.332, sunY: 0.351 };
+  const clamp = (value) => Math.max(0, Math.min(1, value));
+  const ease = (value) => value * value * (3 - 2 * value);
+  let queued = false;
+
+  const place = () => {
+    queued = false;
+    const middle = innerHeight / 2;
+    const trackBox = track.getBoundingClientRect();
+    const lineBox = line.getBoundingClientRect();
+    if (trackBox.top > innerHeight || trackBox.bottom < -innerHeight) return sun.style.setProperty('opacity', 0);
+    const box = photo.getBoundingClientRect();
+    const scale = Math.max(box.width / PHOTO.width, box.height / PHOTO.height);
+    const [px, py] = getComputedStyle(photo).objectPosition.split(' ').map((v) => parseFloat(v) / 100);
+    const target = {
+      x: box.left + (box.width - PHOTO.width * scale) * px + PHOTO.width * scale * PHOTO.sunX,
+      y: box.top + (box.height - PHOTO.height * scale) * py + PHOTO.height * scale * PHOTO.sunY,
+    };
+    const start = innerHeight * 1.05; // vanaf hier trekt de echte zon aan de getekende
+    const progress = clamp((start - target.y) / (start - middle));
+    const bend = ease(clamp((progress - 0.3) / 0.7));
+    const x = lineBox.left + (target.x - lineBox.left) * bend;
+    const y = Math.max(middle, trackBox.top + 36);
+    const size = 1 + bend * 1.1;
+    sun.style.opacity = 1 - clamp((progress - 0.76) / 0.2);
+    sun.style.setProperty('--rays', 1 - clamp((progress - 0.45) / 0.4));
+    sun.style.transform = `translate(${x}px, ${y}px) scale(${size})`;
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(place);
+  };
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', queue);
+  queue();
 }
 
 function setupReveal() {
@@ -756,39 +941,133 @@ function setupReveal() {
     },
     { rootMargin: '0px 0px -10% 0px' },
   );
-  document.querySelectorAll('.reveal').forEach((el) => observer.observe(el));
+  document.querySelectorAll('.reveal, .reveal-photo').forEach((el) => observer.observe(el));
 }
 
-// De RSVP-knop zweeft in beeld zodra de gast voorbij de opening scrolt, behalve bij het formulier zelf.
-function setupFloatingRsvp() {
-  const button = $('#rsvp-float');
-  button.hidden = false;
-  // De knop verschijnt pas als de gast voorbij het programma is gescrold, zodat iedereen eerst
-  // de uitnodiging en het programma ziet. Daarna blijft hij beschikbaar, ook bij terugscrollen.
-  const state = { pastProgram: false, atRsvp: false };
-  const update = () => button.classList.toggle('visible', state.pastProgram && !state.atRsvp);
+// De zwevende knop onderin. Wie nog niet heeft gereageerd, ziet "RSVP", maar pas na het programma:
+// zo bekijkt iedereen eerst de uitnodiging. Wie al heeft gereageerd, komt meestal terug om iets op te zoeken
+// en krijgt daarom meteen snelkoppelingen naar programma, route en het eigen antwoord.
+const dock = { answered: false, pastHero: false, pastProgram: false, atRsvp: false };
 
-  new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting && entry.boundingClientRect.top < 0) {
-      state.pastProgram = true;
-      update();
-    }
-  }).observe($('#programma'));
+function updateDock() {
+  const el = $('#dock');
+  if (dock.drawn !== dock.answered) {
+    dock.drawn = dock.answered;
+    el.innerHTML = dock.answered
+      ? '<a href="#programma">Programma</a><a href="#locatie">Locatie</a><a href="#rsvp">Antwoord</a>'
+      : '<a href="#rsvp">RSVP</a>';
+  }
+  const visible = !dock.atRsvp && !$('#rsvp').hidden && (dock.answered ? dock.pastHero : dock.pastProgram);
+  el.classList.toggle('visible', visible);
+  el.inert = !visible;
+}
 
-  new IntersectionObserver(
-    ([entry]) => {
-      state.atRsvp = entry.isIntersecting;
-      update();
+function setupDock() {
+  $('#dock').hidden = false;
+  const watch = (target, onChange, options) => new IntersectionObserver(([entry]) => { onChange(entry); updateDock(); }, options).observe(target);
+  watch($('.hero'), (entry) => (dock.pastHero = entry.intersectionRatio < 0.1), { threshold: [0, 0.1, 0.2] });
+  watch($('#programma'), (entry) => {
+    if (!entry.isIntersecting && entry.boundingClientRect.top < 0) dock.pastProgram = true;
+  });
+  watch($('#rsvp'), (entry) => (dock.atRsvp = entry.isIntersecting), { rootMargin: '0px 0px -25% 0px' });
+  updateDock();
+}
+
+function setupCopy() {
+  document.querySelectorAll('[data-copy]').forEach((button) => {
+    const label = button.textContent;
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        button.textContent = 'Gekopieerd';
+      } catch {
+        button.textContent = 'Kopiëren lukt hier niet';
+      }
+      setTimeout(() => (button.textContent = label), 2000);
+    });
+  });
+}
+
+/* ---------- Polaroids groot bekijken ---------- */
+
+function setupViewer() {
+  const { items } = CONTENT.moments;
+  const strip = $('#polaroids');
+  const viewer = $('#viewer');
+  const track = $('#viewer-track');
+  if (!strip || !viewer?.showModal) return;
+
+  // teller onder de rij op de telefoon
+  const count = $('#polaroids-count');
+  const nearest = (el) => {
+    const middle = el.scrollLeft + el.clientWidth / 2;
+    const distances = [...el.children].map((child) => Math.abs(child.offsetLeft + child.offsetWidth / 2 - middle));
+    return distances.indexOf(Math.min(...distances));
+  };
+  const onStrip = () => (count.textContent = `${nearest(strip) + 1} / ${items.length}`);
+  strip.addEventListener('scroll', onStrip, { passive: true });
+  onStrip();
+
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let current = 0;
+  const mark = (index) => {
+    current = index;
+    $('#viewer-count').textContent = `${index + 1} van ${items.length}`;
+    $('.viewer-prev').disabled = index === 0;
+    $('.viewer-next').disabled = index === items.length - 1;
+  };
+  const go = (index, smooth = true) => {
+    const target = Math.max(0, Math.min(items.length - 1, index));
+    track.scrollTo({ left: target * track.clientWidth, behavior: smooth && !calm.matches ? 'smooth' : 'instant' });
+    mark(target);
+  };
+  // niet elke browser meldt wanneer het scrollen klaar is; daarom wachten we tot het even stil is
+  let settled;
+  track.addEventListener(
+    'scroll',
+    () => {
+      clearTimeout(settled);
+      settled = setTimeout(() => mark(Math.round(track.scrollLeft / track.clientWidth)), 90);
     },
-    { threshold: 0.05 },
-  ).observe($('#rsvp'));
+    { passive: true },
+  );
+  addEventListener('resize', () => viewer.open && go(current, false));
+
+  strip.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-photo]');
+    if (!button) return;
+    if (!track.childElementCount) {
+      track.innerHTML = items
+        .map((item) => `<figure>${picture(item.src, { alt: item.alt ?? item.caption ?? 'Maaike en Bas', sizes: '100vw' })}</figure>`)
+        .join('');
+    }
+    viewer.showModal();
+    document.body.classList.add('is-viewing');
+    go(Number(button.dataset.photo), false);
+  });
+  viewer.addEventListener('close', () => {
+    document.body.classList.remove('is-viewing');
+    const button = $(`[data-photo="${current}"]`, strip);
+    strip.scrollTo({ left: button.parentElement.offsetLeft - (strip.clientWidth - button.offsetWidth) / 2, behavior: 'instant' });
+    button.focus({ preventScroll: true });
+  });
+  $('.viewer-prev').addEventListener('click', () => go(current - 1));
+  $('.viewer-next').addEventListener('click', () => go(current + 1));
+  $('.viewer-close').addEventListener('click', () => viewer.close());
+  track.addEventListener('click', (event) => event.target.tagName !== 'IMG' && viewer.close());
+  viewer.addEventListener('keydown', (event) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault(); // anders schuift de browser zelf ook nog een stukje op
+    go(current + step);
+  });
 }
 
 /* ---------- RSVP-formulier ---------- */
 
 function choicesHtml(name, type, selected, { withDecline = true } = {}) {
   return `
-    <div class="choices" role="radiogroup">
+    <div class="choices">
       ${OPTIONS[type]
         .filter(([value]) => withDecline || value !== 'nee')
         .map(
@@ -803,22 +1082,39 @@ function choicesHtml(name, type, selected, { withDecline = true } = {}) {
 }
 
 function renderForm(invitation, previous) {
+  // `previous` is er alleen als een eerder verstuurd antwoord wordt gewijzigd
   const card = $('#rsvp-card');
   const plusOne = previous?.plusOne;
+  const plural = invitation.guests.length > 1;
+  const isDay = invitation.type === 'dag';
+  const optional = '<span class="hint">(optioneel)</span>';
+  const error = (id) => `<p class="guest-error" id="fout-${id}"></p>`;
 
   card.innerHTML = `
     <form id="rsvp-form" novalidate>
+      ${
+        plural
+          ? `<div class="everyone">
+        <p id="everyone-label">In één keer voor iedereen</p>
+        <div role="group" aria-labelledby="everyone-label">
+          <button type="button" data-everyone="${isDay ? 'beide' : 'avond'}">Wij komen allemaal${isDay ? ', de hele dag' : ''}</button>
+          <button type="button" data-everyone="nee">Wij kunnen helaas niet</button>
+        </div>
+      </div>`
+          : ''
+      }
       ${invitation.guests
         .map((name, i) => {
           const answer = previous?.guests[i];
           return `
-          <fieldset class="guest" data-guest="${i}">
+          <fieldset class="guest" data-guest="${i}" aria-describedby="fout-${i}">
             <legend>${escapeHtml(name)}</legend>
             ${choicesHtml(`att-${i}`, invitation.type, answer?.attendance)}
             <div class="field diet" ${!answer || answer.attendance === 'nee' ? 'hidden' : ''}>
-              <label for="diet-${i}">Dieetwensen of allergieën <span class="hint">(optioneel)</span></label>
-              <input id="diet-${i}" name="diet-${i}" maxlength="300" value="${escapeHtml(answer?.diet)}">
+              <label for="diet-${i}">Dieetwensen of allergieën ${optional}</label>
+              <input id="diet-${i}" name="diet-${i}" maxlength="300" autocomplete="off" value="${escapeHtml(answer?.diet)}">
             </div>
+            ${error(i)}
           </fieldset>`;
         })
         .join('')}
@@ -826,10 +1122,10 @@ function renderForm(invitation, previous) {
       ${
         invitation.plusOne
           ? `
-        <fieldset class="guest" data-plus-one>
+        <fieldset class="guest" data-plus-one aria-describedby="fout-plus">
           <legend>Introducé</legend>
           <p class="plus-one-question">Neem je iemand mee?</p>
-          <div class="choices" role="radiogroup">
+          <div class="choices">
             <label class="choice"><input type="radio" name="plus" value="ja" ${plusOne ? 'checked' : ''}><span>Ja, graag</span></label>
             <label class="choice"><input type="radio" name="plus" value="nee" ${previous && !plusOne ? 'checked' : ''}><span>Nee</span></label>
           </div>
@@ -840,95 +1136,172 @@ function renderForm(invitation, previous) {
             </div>
             ${
               invitation.type === 'dag'
-                ? `<div class="field"><label>Aanwezig</label>${choicesHtml('att-plus', 'dag', plusOne?.attendance, { withDecline: false })}</div>`
+                ? `<fieldset class="field"><legend>Aanwezig</legend>${choicesHtml('att-plus', 'dag', plusOne?.attendance, { withDecline: false })}</fieldset>`
                 : ''
             }
             <div class="field">
-              <label for="plus-diet">Dieetwensen of allergieën <span class="hint">(optioneel)</span></label>
+              <label for="plus-diet">Dieetwensen of allergieën ${optional}</label>
               <input id="plus-diet" name="plus-diet" maxlength="300" value="${escapeHtml(plusOne?.diet)}">
             </div>
           </div>
+          ${error('plus')}
         </fieldset>`
           : ''
       }
 
       <div class="field">
-        <label for="song">Welk nummer krijgt jou gegarandeerd de dansvloer op? <span class="hint">(optioneel)</span></label>
+        <label for="song">Welk nummer krijgt ${plural ? 'jullie' : 'jou'} gegarandeerd de dansvloer op? ${optional}</label>
         <input id="song" name="song" maxlength="200" value="${escapeHtml(previous?.song)}">
       </div>
       <div class="field">
-        <label for="message">Nog iets dat je met ons wilt delen? <span class="hint">(optioneel)</span></label>
+        <label for="message">Nog iets dat ${plural ? 'jullie met ons willen' : 'je met ons wilt'} delen? ${optional}</label>
         <textarea id="message" name="message" maxlength="2000">${escapeHtml(previous?.message)}</textarea>
       </div>
       <div class="field wish-field">
-        <label for="wish">Een lieve boodschap of wens voor ons <span class="hint">(optioneel)</span></label>
+        <label for="wish">Een lieve boodschap of wens voor ons ${optional}</label>
         <textarea id="wish" name="wish" rows="5" maxlength="2000" placeholder="Een wens, een mooie herinnering of een goed advies voor het bruidspaar…">${escapeHtml(previous?.wish)}</textarea>
       </div>
 
       <p class="form-error" id="form-error" role="alert"></p>
-      <button class="button" type="submit">Verstuur antwoord</button>
+      <button class="button" type="submit">${previous ? 'Wijziging opslaan' : 'Verstuur antwoord'}</button>
+      ${previous ? '<button class="text-link" type="button" id="cancel-edit">Annuleren, laat mijn antwoord staan</button>' : ''}
     </form>`;
 
   const form = $('#rsvp-form');
 
   // Dieetveld alleen tonen bij iemand die komt; introducé-velden alleen bij "ja".
+  const sync = () => {
+    for (const guest of form.querySelectorAll('[data-guest]')) {
+      const picked = $('input[type="radio"]:checked', guest)?.value;
+      $('.diet', guest).hidden = !picked || picked === 'nee';
+    }
+    // wie zelf niet komt, neemt ook niemand mee
+    const plusBlock = $('[data-plus-one]', form);
+    if (plusBlock) plusBlock.hidden = everyoneDeclined(form);
+    const details = $('.plus-one-details', form);
+    if (details) details.hidden = $('input[name="plus"]:checked', form)?.value !== 'ja';
+  };
+
+  if (!previous) restoreDraft(form, invitation.code);
+  sync();
+  if (!previous) form.addEventListener('input', () => saveDraft(form, invitation.code));
   form.addEventListener('change', (event) => {
-    const { name, value } = event.target;
-    if (name?.startsWith('att-') && name !== 'att-plus') {
-      event.target.closest('.guest').querySelector('.diet').hidden = value === 'nee';
+    sync();
+    showProblem(event.target.closest('.guest'), '');
+  });
+  $('#cancel-edit')?.addEventListener('click', () => {
+    renderConfirmation(invitation, previous);
+    $('#rsvp-card').scrollIntoView({ block: 'center' });
+    $('.confirmation h3').focus({ preventScroll: true });
+  });
+
+  form.addEventListener('click', (event) => {
+    const everyone = event.target.closest('[data-everyone]')?.dataset.everyone;
+    if (!everyone) return;
+    for (const guest of form.querySelectorAll('[data-guest]')) {
+      $(`input[value="${everyone}"]`, guest).checked = true;
+      showProblem(guest, '');
     }
-    if (name === 'plus') {
-      $('.plus-one-details', form).hidden = value !== 'ja';
-    }
+    sync();
+    if (!previous) saveDraft(form, invitation.code);
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const result = readForm(form, invitation);
-    $('#form-error').textContent = result.error ?? '';
-    if (result.error) return;
+    form.querySelectorAll('.guest').forEach((guest) => showProblem(guest, ''));
+    $('#form-error').textContent = '';
+    const { problems, rsvp } = readForm(form, invitation);
+    if (problems.length) {
+      problems.forEach(({ guest, text, field }) => showProblem(guest, text, field));
+      $('#form-error').textContent = problems.length === 1 ? 'Er staat nog één vraag open.' : `Er staan nog ${problems.length} vragen open.`;
+      const { guest, field } = problems[0];
+      guest.scrollIntoView({ block: 'center' });
+      $(field, guest).focus({ preventScroll: true });
+      return;
+    }
     const button = $('button[type="submit"]', form);
     button.disabled = true;
     button.textContent = 'Versturen…';
     try {
-      const saved = await saveRsvp(invitation.code, result.rsvp);
-      renderConfirmation(invitation, saved);
-      $('#rsvp').scrollIntoView();
+      const saved = await saveRsvp(invitation.code, rsvp);
+      clearDraft(invitation.code);
+      renderConfirmation(invitation, saved, true);
+      sealAnswer();
     } catch {
       $('#form-error').textContent = 'Het versturen is niet gelukt. Je antwoord is nog niet opgeslagen. Controleer je internetverbinding en probeer het nog eens.';
       button.disabled = false;
-      button.textContent = 'Verstuur antwoord';
+      button.textContent = previous ? 'Wijziging opslaan' : 'Verstuur antwoord';
     }
   });
 }
 
+const everyoneDeclined = (form) => {
+  const picked = [...form.querySelectorAll('[data-guest] input[type="radio"]:checked')];
+  return picked.length === form.querySelectorAll('[data-guest]').length && picked.every((input) => input.value === 'nee');
+};
+
+// Een foutmelding staat bij de persoon om wie het gaat, en is ook voor schermlezers aan het veld gekoppeld.
+function showProblem(guest, text, field) {
+  if (!guest) return;
+  $('.guest-error', guest).textContent = text;
+  guest.querySelectorAll('[aria-invalid]').forEach((input) => input.removeAttribute('aria-invalid'));
+  if (!text) return;
+  const first = $(field, guest);
+  const inputs = first.type === 'radio' ? guest.querySelectorAll(`[name="${first.name}"]`) : [first];
+  inputs.forEach((input) => input.setAttribute('aria-invalid', 'true'));
+}
+
+// Een half ingevuld formulier blijft bewaard op het apparaat van de gast tot het is verstuurd.
+const draftKey = (code) => `concept:${code}`;
+
+function saveDraft(form, code) {
+  try {
+    localStorage.setItem(draftKey(code), JSON.stringify([...new FormData(form)]));
+  } catch {}
+}
+
+function restoreDraft(form, code) {
+  try {
+    for (const [name, value] of JSON.parse(localStorage.getItem(draftKey(code))) ?? []) {
+      const field = form.elements[name];
+      if (field) field.value = value;
+    }
+  } catch {}
+}
+
+function clearDraft(code) {
+  try {
+    localStorage.removeItem(draftKey(code));
+  } catch {}
+}
+
 function readForm(form, invitation) {
   const data = new FormData(form);
-  const guests = invitation.guests.map((name, i) => ({
-    name,
-    attendance: data.get(`att-${i}`),
-    diet: data.get(`diet-${i}`)?.trim() ?? '',
-  }));
-
-  const missing = guests.find((guest) => !guest.attendance);
-  if (missing) return { error: `Laat je nog weten of ${missing.name} erbij is?` };
+  const problems = [];
+  const guests = invitation.guests.map((name, i) => {
+    const attendance = data.get(`att-${i}`);
+    if (!attendance) problems.push({ guest: $(`[data-guest="${i}"]`, form), field: 'input', text: invitation.guests.length > 1 ? `Laat je nog weten of ${name} erbij is?` : 'Laat je nog weten of je erbij bent?' });
+    return { name, attendance, diet: attendance === 'nee' ? '' : (data.get(`diet-${i}`)?.trim() ?? '') };
+  });
 
   let plusOne = null;
-  if (invitation.plusOne) {
+  if (invitation.plusOne && !everyoneDeclined(form)) {
+    const guest = $('[data-plus-one]', form);
     const answer = data.get('plus');
-    if (!answer) return { error: 'Laat je nog weten of je een introducé meeneemt?' };
+    if (!answer) problems.push({ guest, field: 'input', text: 'Laat je nog weten of je een introducé meeneemt?' });
     if (answer === 'ja') {
       plusOne = {
         name: data.get('plus-name').trim(),
         attendance: invitation.type === 'dag' ? data.get('att-plus') : 'avond',
         diet: data.get('plus-diet').trim(),
       };
-      if (!plusOne.name) return { error: 'Wat is de naam van je introducé?' };
-      if (!plusOne.attendance) return { error: 'Laat je nog weten wanneer je introducé erbij is?' };
+      if (!plusOne.name) problems.push({ guest, field: '#plus-name', text: 'Wat is de naam van je introducé?' });
+      else if (!plusOne.attendance) problems.push({ guest, field: '[name="att-plus"]', text: 'Laat je nog weten wanneer je introducé erbij is?' });
     }
   }
 
   return {
+    problems,
     rsvp: {
       guests,
       plusOne,
@@ -941,19 +1314,20 @@ function readForm(form, invitation) {
 
 /* ---------- Bevestiging ---------- */
 
-function renderConfirmation(invitation, rsvp) {
+function renderConfirmation(invitation, rsvp, justSent = false) {
   const people = [...rsvp.guests, ...(rsvp.plusOne ? [rsvp.plusOne] : [])];
   const attending = people.filter((person) => person.attendance !== 'nee');
   const plural = invitation.guests.length > 1;
 
-  const title = attending.length ? 'Dank je wel' : 'Wat jammer';
+  const title = attending.length ? (plural ? 'Dank jullie wel' : 'Dank je wel') : 'Wat jammer';
   const text = attending.length
     ? `Leuk dat ${plural ? 'jullie' : 'je'} erbij ${plural ? 'zijn' : 'bent'}. We kijken ernaar uit!`
     : `Jammer dat ${plural ? 'jullie' : 'je'} er niet bij ${plural ? 'kunnen' : 'kunt'} zijn. Bedankt voor het laten weten.`;
 
   $('#rsvp-card').innerHTML = `
-    <div class="confirmation">
-      <h3>${title}</h3>
+    <div class="confirmation${justSent ? ' is-new' : ''}">
+      ${attending.length ? `<div class="confirm-sun" aria-hidden="true">${sunRays()}</div>` : ''}
+      <h3 tabindex="-1">${title}</h3>
       <p>${text}</p>
       <ul class="summary">
         ${people
@@ -967,48 +1341,105 @@ function renderConfirmation(invitation, rsvp) {
           .join('')}
       </ul>
       <div class="confirmation-actions">
-        ${attending.length ? '<button class="button" type="button" id="add-calendar">Zet in je agenda</button>' : ''}
-        <button class="button button-ghost" type="button" id="edit-rsvp">Antwoord wijzigen</button>
+        ${
+          attending.length
+            ? `<button class="button" type="button" id="add-calendar">Zet in je agenda</button>
+        <a class="text-link" href="${escapeHtml(googleCalendarLink(attending))}" target="_blank" rel="noopener">Google Agenda</a>`
+            : ''
+        }
+        <button class="text-link" type="button" id="edit-rsvp">Antwoord wijzigen</button>
       </div>
     </div>`;
 
-  $('#edit-rsvp').addEventListener('click', () => renderForm(invitation, rsvp));
+  const closed = deadlinePassed();
+  const until = CONTENT.rsvpDeadline.replace(/\s\d{4}$/, '');
+  $('#rsvp-lead').textContent = closed
+    ? `Is er iets veranderd? ${plural ? 'Sturen jullie' : 'Stuur'} ons dan een berichtje.`
+    : `${plural ? 'Jullie kunnen jullie' : 'Je kunt je'} antwoord tot en met ${until} wijzigen.`;
+  $('#edit-rsvp').hidden = closed;
+  dock.answered = true;
+  updateDock();
+  if (justSent) {
+    $('#rsvp-card').scrollIntoView({ block: 'center' });
+    $('.confirmation h3').focus({ preventScroll: true });
+  }
+
+  $('#edit-rsvp').addEventListener('click', () => {
+    renderForm(invitation, rsvp);
+    $('#rsvp-form input')?.focus({ preventScroll: true });
+    $('#rsvp-card').scrollIntoView({ block: 'start' });
+  });
   $('#add-calendar')?.addEventListener('click', () => downloadCalendar(attending));
+}
+
+// De gast kreeg een brief en stuurt er een terug: vier kleppen vouwen dicht, het zegel gaat erop,
+// en de envelop vliegt weg. Tikken slaat het over.
+function sealAnswer() {
+  const card = $('#rsvp-card');
+  const letter = document.createElement('div');
+  letter.className = 'letter';
+  letter.setAttribute('aria-hidden', 'true');
+  letter.innerHTML = '<i class="flap-left"></i><i class="flap-right"></i><i class="flap-bottom"></i><i class="flap-top"></i><img src="assets/zegel.webp" alt="">';
+  card.classList.add('is-sealing');
+  card.append(letter);
+  const finish = () => {
+    clearTimeout(timer);
+    letter.remove();
+    card.classList.remove('is-sealing');
+  };
+  const timer = setTimeout(finish, 2700);
+  letter.addEventListener('click', finish);
 }
 
 /* ---------- Agenda (.ics) ---------- */
 
-function downloadCalendar(attending) {
-  const comesDuringDay = attending.some((person) => ['beide', 'dag'].includes(person.attendance));
-  const comesEvening = attending.some((person) => ['beide', 'avond'].includes(person.attendance));
-  const dayItems = CONTENT.program.filter((item) => item.dagOnly);
-  const eveningItems = CONTENT.program.filter((item) => !item.dagOnly);
-
-  const start = comesDuringDay ? dayItems[0].time : eveningItems[0].time;
-  const end = comesEvening ? eveningItems.at(-1).time : eveningItems[0].time;
-
-  const icsDate = (date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const toUtc = (time, nextDay = false) => {
-    const midnight = time === '24:00'; // niet elke browser leest 24:00 als tijdstip
-    const date = new Date(`${CONTENT.date}T${midnight ? '00:00' : time}:00${CONTENT.utcOffset}`);
-    if (nextDay || midnight) date.setUTCDate(date.getUTCDate() + 1);
-    return icsDate(date);
+// Begin, einde en omschrijving van de afspraak, passend bij wanneer deze gasten komen.
+function calendarEvent(attending) {
+  const day = attending.some((person) => ['beide', 'dag'].includes(person.attendance));
+  const evening = attending.some((person) => ['beide', 'avond'].includes(person.attendance));
+  const items = CONTENT.program.filter((item) => (item.dagOnly ? day : evening));
+  const eveningStart = CONTENT.program.find((item) => !item.dagOnly).time;
+  const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  return {
+    title: `Bruiloft ${CONTENT.couple}`,
+    start: stamp(moment(items[0].time)),
+    end: stamp(moment(evening ? '24:00' : eveningStart)),
+    location: [CONTENT.venue.name, ...CONTENT.venue.address].join(', '),
+    details: [...items.map((item) => `${item.time} ${item.title}`), '', `Dresscode: ${CONTENT.dresscode.title.toLowerCase()}`].join('\n'),
   };
+}
 
+function googleCalendarLink(attending) {
+  const event = calendarEvent(attending);
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({
+    action: 'TEMPLATE',
+    text: event.title,
+    dates: `${event.start}/${event.end}`,
+    location: event.location,
+    details: event.details,
+  })}`;
+}
+
+function downloadCalendar(attending) {
+  const event = calendarEvent(attending);
+  const text = (value) => value.replace(/[\\;,]/g, '\\$&').replace(/\n/g, '\\n');
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Maaike en Bas//Bruiloft//NL',
     'BEGIN:VEVENT',
     `UID:bruiloft-${CONTENT.date}@maaike-en-bas`,
-    `DTSTAMP:${icsDate(new Date())}`,
-    `DTSTART:${toUtc(start)}`,
-    `DTEND:${toUtc(end, end < start)}`,
-    `SUMMARY:Bruiloft ${CONTENT.couple}`,
-    `LOCATION:${CONTENT.venue.name}\\, ${CONTENT.venue.address.join('\\, ')}`,
+    `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}`,
+    `DTSTART:${event.start}`,
+    `DTEND:${event.end}`,
+    `SUMMARY:${text(event.title)}`,
+    `LOCATION:${text(event.location)}`,
+    `DESCRIPTION:${text(event.details)}`,
     'END:VEVENT',
     'END:VCALENDAR',
-  ].join('\r\n');
+  ]
+    .map((line) => line.replace(/(.{60})(?=.)/gu, '$1\r\n ')) // lange regels horen in dit bestandstype te worden afgebroken
+    .join('\r\n');
 
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));

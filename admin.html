@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Beheer · Maaike & Bas</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&family=Montserrat:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&family=Montserrat:wght@400;500&display=swap">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="admin.css">
 </head>
@@ -35,29 +36,48 @@
     </section>
 
     <div id="dashboard" hidden>
-      <section class="stats" id="stats"></section>
+      <section class="stats" id="stats" aria-label="Kerncijfers"></section>
 
       <section class="admin-section">
         <div class="admin-section-head">
           <h2 class="title">Uitnodigingen</h2>
           <div class="admin-actions">
-            <button class="button button-ghost" id="export" type="button">Exporteer naar Excel</button>
-            <p class="muted small" id="backup-info"></p>
+            <button class="button" id="open-add" type="button">Toevoegen</button>
+            <button class="text-link" id="export" type="button">Exporteer naar Excel</button>
           </div>
         </div>
-        <div class="filters" id="filters" role="tablist">
-          <button type="button" data-filter="all" class="active">Alle</button>
-          <button type="button" data-filter="open">Nog geen reactie</button>
-          <button type="button" data-filter="yes">Komen</button>
-          <button type="button" data-filter="no">Afgemeld</button>
+        <div class="toolbar">
+          <label class="search"><span class="sr-only">Zoek op naam</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+            <input id="search" type="search" placeholder="Zoek op naam" autocomplete="off">
+          </label>
+          <div class="filters" id="filters" role="group" aria-label="Filter"></div>
         </div>
         <div class="table-wrap">
           <table class="admin-table" id="invitations"></table>
         </div>
+        <p class="muted small" id="backup-info"></p>
+      </section>
+
+      <section class="admin-section admin-columns">
+        <div>
+          <h2 class="title">Dieetwensen</h2>
+          <ul class="plain-list" id="diets"></ul>
+          <button class="text-link" id="copy-diets" type="button" hidden></button>
+        </div>
+        <div>
+          <h2 class="title">Muziek &amp; berichten</h2>
+          <ul class="plain-list" id="messages"></ul>
+        </div>
       </section>
 
       <section class="admin-section">
-        <h2 class="title" id="add-title">Uitnodiging toevoegen</h2>
+        <h2 class="title">Wensen voor jullie</h2>
+        <ul class="wish-list" id="wishes"></ul>
+      </section>
+
+      <details class="admin-section fold" id="add-fold">
+        <summary><h2 class="title" id="add-title">Uitnodiging toevoegen</h2></summary>
         <form id="add-form" class="add-form">
           <div class="field">
             <label for="add-household">Naam huishouden <span class="hint">(voor jullie overzicht)</span></label>
@@ -72,8 +92,8 @@
             <input id="add-greeting" placeholder="Familie de Vries">
           </div>
           <div class="field">
-            <label>Uitgenodigd voor</label>
-            <div class="choices">
+            <p class="field-label" id="type-label">Uitgenodigd voor</p>
+            <div class="choices" role="radiogroup" aria-labelledby="type-label">
               <label class="choice"><input type="radio" name="add-type" value="dag" checked><span>Dag &amp; avond</span></label>
               <label class="choice"><input type="radio" name="add-type" value="avond"><span>Alleen avond</span></label>
             </div>
@@ -82,11 +102,12 @@
           <p class="form-error" id="add-error" role="alert"></p>
           <button class="button" type="submit" id="add-submit">Toevoegen</button>
           <button class="button button-ghost" type="button" id="add-cancel" hidden>Annuleren</button>
+          <button class="link-button danger" type="button" id="add-remove" hidden>Uitnodiging verwijderen</button>
         </form>
-      </section>
+      </details>
 
-      <section class="admin-section">
-        <h2 class="title">Gastenlijst inladen</h2>
+      <details class="admin-section fold">
+        <summary><h2 class="title">Gastenlijst inladen</h2></summary>
         <div class="import">
           <p>Selecteer in jullie gastenlijst (Google Sheets of Excel) de rijen <strong>met de kopregel erbij</strong>, kopieer ze en plak ze hieronder. Je ziet eerst wat er wordt aangemaakt; er gebeurt niets tot je op de knop klikt.</p>
           <ul class="import-help">
@@ -101,23 +122,7 @@
           <div id="import-preview"></div>
           <button class="button" type="button" id="import-run" hidden>Aanmaken</button>
         </div>
-      </section>
-
-      <section class="admin-section">
-        <h2 class="title">Wensen voor jullie</h2>
-        <ul class="wish-list" id="wishes"></ul>
-      </section>
-
-      <section class="admin-section admin-columns">
-        <div>
-          <h2 class="title">Dieetwensen</h2>
-          <ul class="plain-list" id="diets"></ul>
-        </div>
-        <div>
-          <h2 class="title">Muziek &amp; berichten</h2>
-          <ul class="plain-list" id="messages"></ul>
-        </div>
-      </section>
+      </details>
     </div>
   </main>
 

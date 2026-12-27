@@ -1,4 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, SITE_URL } from './config.js';
+import { CONTENT } from './content.js';
 import { isDemo, DEMO_INVITATIONS, demoRsvp } from './api.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -10,11 +11,13 @@ const ATTENDANCE = { beide: 'Dag & avond', dag: 'Alleen overdag', avond: 'Avond'
 const comesDay = (a) => a === 'beide' || a === 'dag';
 const comesEvening = (a) => a === 'beide' || a === 'avond';
 
-let invitations = []; // { code, household, greeting, type, guests, plusOne }
+let invitations = []; // { code, household, greeting, type, guests, plusOne, sentAt }
 let rsvps = new Map(); // code → { guests, plusOne, song, message, wish, submittedAt }
 let filter = 'all';
+let search = '';
 let source;
 let shownExampleNotice = false;
+let asking = null; // code van de uitnodiging waarvoor we net WhatsApp openden: is hij echt verstuurd?
 
 /* ---------- Databron: Supabase of demo ---------- */
 
@@ -51,7 +54,7 @@ async function supabaseSource() {
       fail(inv.error);
       fail(ans.error);
       return {
-        invitations: inv.data.map((row) => ({ ...row, plusOne: row.plus_one })),
+        invitations: inv.data.map((row) => ({ ...row, plusOne: row.plus_one, sentAt: row.sent_at })),
         rsvps: ans.data.map((row) => ({ ...row, plusOne: row.plus_one, submittedAt: row.updated_at })),
       };
     },
@@ -96,6 +99,10 @@ async function supabaseSource() {
         fail((await client.from('rsvps').update({ guests: rsvpChange.guests, plus_one: rsvpChange.plusOne }).eq('code', code)).error);
       }
     },
+    async markSent(code, sentAt) {
+      const { error } = await client.from('invitations').update({ sent_at: sentAt }).eq('code', code);
+      fail(error);
+    },
     async remove(code) {
       const { error } = await client.from('invitations').delete().eq('code', code);
       fail(error);
@@ -126,6 +133,9 @@ function demoSource() {
       const key = `rsvp:${code}`;
       if (rsvpChange === 'delete') localStorage.removeItem(key);
       else if (rsvpChange) localStorage.setItem(key, JSON.stringify({ ...demoRsvp(code), ...rsvpChange }));
+    },
+    async markSent(code, sentAt) {
+      list.find((inv) => inv.code === code).sentAt = sentAt;
     },
     async remove(code) {
       list.splice(list.findIndex((inv) => inv.code === code), 1);
@@ -267,6 +277,7 @@ function statusOf(invitation) {
 
 function render() {
   renderStats();
+  renderFilters();
   renderTable();
   renderLists();
 }
@@ -278,24 +289,55 @@ function renderStats() {
   let evening = 0;
   let declined = 0;
   let open = 0;
+  let waiting = 0; // personen
   for (const inv of invitations) {
     if (inv.type === 'dag') invitedDay += inv.guests.length;
     else invitedEvening += inv.guests.length;
     const rsvp = rsvps.get(inv.code);
-    if (!rsvp) open++;
+    if (!rsvp) {
+      open++;
+      waiting += inv.guests.length;
+    }
     for (const person of peopleOf(rsvp)) {
       if (comesDay(person.attendance)) day++;
       if (comesEvening(person.attendance)) evening++;
       if (person.attendance === 'nee') declined++;
     }
   }
-  const stat = (value, label, sub = '') => `<div class="stat"><strong>${value}</strong><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
-  $('#stats').innerHTML = [
-    stat(day, 'Overdag', `van ${invitedDay} daggasten`),
-    stat(evening, "'s Avonds", `daggasten + avondgasten (${invitedEvening} avondgasten uitgenodigd)`),
-    stat(declined, 'Afgemeld', 'personen'),
-    stat(open, 'Nog geen reactie', `van ${invitations.length} uitnodigingen`),
-  ].join('');
+  const answered = invitations.length - open;
+  const stat = (value, label, sub) => `<div class="stat"><strong>${value}</strong><span>${label}</span><small>${sub}</small></div>`;
+  $('#stats').innerHTML = `
+    ${stat(day, 'overdag', `van ${invitedDay} uitgenodigde daggasten`)}
+    ${stat(evening, 'in de avond', `van ${invitedDay + invitedEvening} uitgenodigd`)}
+    ${stat(declined, 'afgemeld', declined === 1 ? 'persoon' : 'personen')}
+    ${stat(waiting, 'nog geen antwoord', waiting === 1 ? 'persoon' : 'personen')}
+    <div class="progress">
+      <p><b>${answered} van ${invitations.length}</b> uitnodigingen beantwoord <span class="muted">${deadlineText()}</span></p>
+      <div class="bar"><i style="width:${invitations.length ? (answered / invitations.length) * 100 : 0}%"></i></div>
+    </div>`;
+}
+
+function deadlineText() {
+  const months = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+  const [day, month, year] = CONTENT.rsvpDeadline.split(' ');
+  const days = Math.ceil((new Date(year, months.indexOf(month), Number(day) + 1) - Date.now()) / 86_400_000) - 1;
+  if (Number.isNaN(days)) return '';
+  if (days < 0) return `De deadline was ${CONTENT.rsvpDeadline}.`;
+  return days === 0 ? 'Vandaag is de deadline.' : `Nog ${days} ${days === 1 ? 'dag' : 'dagen'} tot de deadline (${CONTENT.rsvpDeadline}).`;
+}
+
+const FILTERS = {
+  all: ['Alle', () => true],
+  unsent: ['Nog te versturen', (inv) => !inv.sentAt && statusOf(inv) === 'open'],
+  open: ['Wacht op reactie', (inv) => inv.sentAt && statusOf(inv) === 'open'],
+  yes: ['Komen', (inv) => statusOf(inv) === 'yes'],
+  no: ['Afgemeld', (inv) => statusOf(inv) === 'no'],
+};
+
+function renderFilters() {
+  $('#filters').innerHTML = Object.entries(FILTERS)
+    .map(([key, [label, match]]) => `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${label} <span>${invitations.filter(match).length}</span></button>`)
+    .join('');
 }
 
 // De link voor een gast wijst altijd naar het openbare adres van de site (SITE_URL in config.js),
@@ -306,35 +348,50 @@ function inviteLink(code) {
   return `${siteUrl}?c=${code}`;
 }
 
+const shortDate = (value) => new Date(value).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' });
+
 function renderTable() {
-  const rows = invitations.filter((inv) => filter === 'all' || statusOf(inv) === filter);
-  const badge = { open: 'Nog geen reactie', yes: 'Komt', no: 'Afgemeld' };
+  const term = search.trim().toLowerCase();
+  const found = (inv) => !term || [inv.household, inv.greeting, ...inv.guests].some((text) => text?.toLowerCase().includes(term));
+  const rows = invitations.filter((inv) => FILTERS[filter][1](inv) && found(inv));
+  const badge = { open: 'Wacht op reactie', yes: 'Komt', no: 'Afgemeld' };
+  if (!rows.length) {
+    $('#invitations').innerHTML = `<tbody><tr><td class="empty">${invitations.length ? 'Geen uitnodigingen gevonden met deze zoekopdracht of dit filter.' : 'Er zijn nog geen uitnodigingen. Voeg er een toe, of laad jullie gastenlijst in.'}</td></tr></tbody>`;
+    return;
+  }
   $('#invitations').innerHTML = `
     <thead>
-      <tr><th>Huishouden</th><th>Uitgenodigd</th><th>Reactie</th><th>Link</th><th></th></tr>
+      <tr><th>Huishouden</th><th>Uitgenodigd</th><th>Reactie</th><th>Versturen</th><th><span class="sr-only">Beheren</span></th></tr>
     </thead>
     <tbody>
       ${rows
         .map((inv) => {
           const rsvp = rsvps.get(inv.code);
           const status = statusOf(inv);
-          const people = rsvp
-            ? peopleOf(rsvp)
-                .map((p) => `${escapeHtml(p.name)}${p.plusOne ? ' (introducé)' : ''}: ${ATTENDANCE[p.attendance]}`)
-                .join('<br>')
-            : escapeHtml(inv.guests.join(', '));
+          const name = escapeHtml(inv.household);
+          const people = peopleOf(rsvp)
+            .map((p) => `${escapeHtml(p.name)}${p.plusOne ? ' (introducé)' : ''}: ${ATTENDANCE[p.attendance].toLowerCase()}`)
+            .join('<br>');
+          const state = status === 'open' && !inv.sentAt ? ['new', 'Nog te versturen'] : [status, badge[status]];
           return `
           <tr>
-            <td><strong>${escapeHtml(inv.household)}</strong><br><span class="muted">${escapeHtml(inv.guests.join(', '))}${inv.plusOne ? ' + introducé' : ''}</span></td>
-            <td>${inv.type === 'dag' ? 'Dag &amp; avond' : 'Avond'}</td>
-            <td><span class="badge badge-${status}">${badge[status]}</span>${rsvp ? `<div class="muted small">${people}</div>` : ''}</td>
-            <td class="link-cell">
-              <button type="button" class="link-button" data-copy="${inv.code}">Kopieer link</button>
-              <a class="link-button" href="https://wa.me/?text=${encodeURIComponent(whatsappText(inv))}" target="_blank" rel="noopener">WhatsApp</a>
+            <td data-label="Huishouden"><strong>${name}</strong><br><span class="muted">${escapeHtml(inv.guests.join(', '))}${inv.plusOne ? ' + introducé' : ''}</span></td>
+            <td data-label="Uitgenodigd">${inv.type === 'dag' ? 'Dag &amp; avond' : 'Avond'}</td>
+            <td data-label="Reactie"><span class="badge badge-${state[0]}">${state[1]}</span>${people ? `<div class="small">${people}</div>` : ''}</td>
+            <td data-label="Versturen" class="link-cell">
+              <a class="link-button strong" data-send="${inv.code}" href="https://wa.me/?text=${encodeURIComponent(whatsappText(inv))}" target="_blank" rel="noopener" aria-label="${inv.sentAt && status === 'open' ? 'Stuur herinnering aan' : 'WhatsApp naar'} ${name}">${inv.sentAt && status === 'open' ? 'Herinnering' : 'WhatsApp'}</a>
+              <button type="button" class="link-button" data-copy="${inv.code}" aria-label="Kopieer de link van ${name}">Kopieer link</button>
+              ${
+                asking === inv.code
+                  ? `<div class="small ask">Verstuurd? <button type="button" class="link-button" data-sent="${inv.code}">Ja</button><button type="button" class="link-button" data-notsent>Nog niet</button></div>`
+                  : status === 'open'
+                    ? `<div class="small muted">${inv.sentAt ? `Verstuurd ${shortDate(inv.sentAt)}` : 'Niet verstuurd'} <button type="button" class="link-button" data-sent="${inv.code}">${inv.sentAt ? 'Ongedaan maken' : 'Markeer als verstuurd'}</button></div>`
+                    : ''
+              }
             </td>
-            <td>
-              <button type="button" class="link-button" data-edit="${inv.code}" aria-label="Bewerk ${escapeHtml(inv.household)}">Bewerk</button>
-              <button type="button" class="link-button danger" data-remove="${inv.code}" aria-label="Verwijder ${escapeHtml(inv.household)}">Verwijder</button>
+            <td class="link-cell">
+              <a class="link-button" href="${inviteLink(inv.code)}" target="_blank" rel="noopener" aria-label="Bekijk de uitnodiging van ${name}">Bekijk</a>
+              <button type="button" class="link-button" data-edit="${inv.code}" aria-label="Bewerk ${name}">Bewerk</button>
             </td>
           </tr>`;
         })
@@ -342,28 +399,52 @@ function renderTable() {
     </tbody>`;
 }
 
+// De uitnodiging, of een herinnering als die al is verstuurd en er nog geen reactie is.
 function whatsappText(inv) {
-  const names = inv.guests.length > 1 ? `${inv.guests.slice(0, -1).join(', ')} & ${inv.guests.at(-1)}` : inv.guests[0];
-  const yours = inv.guests.length > 1 ? 'jullie' : 'je';
-  return `Lieve ${inv.greeting || names}, wij gaan trouwen! Open hier ${yours} uitnodiging: ${inviteLink(inv.code)}`;
+  const plural = inv.guests.length > 1;
+  const names = plural ? `${inv.guests.slice(0, -1).join(', ')} & ${inv.guests.at(-1)}` : inv.guests[0];
+  const hello = inv.greeting || names;
+  const deadline = CONTENT.rsvpDeadline.replace(/\s\d{4}$/, '');
+  if (inv.sentAt && statusOf(inv) === 'open') {
+    return `Lieve ${hello}, ${plural ? 'laten jullie' : 'laat je'} ons uiterlijk ${deadline} weten of ${plural ? 'jullie' : 'je'} erbij ${plural ? 'zijn' : 'bent'}? Dat kan via ${plural ? 'jullie' : 'je'} uitnodiging: ${inviteLink(inv.code)}`;
+  }
+  return `Lieve ${hello}, wij gaan trouwen! Open hier ${plural ? 'jullie' : 'je'} uitnodiging: ${inviteLink(inv.code)}`;
+}
+
+async function setSent(code, sentAt) {
+  await attempt(async () => {
+    await source.markSent(code, sentAt);
+    invitations.find((inv) => inv.code === code).sentAt = sentAt;
+    renderFilters();
+    renderTable();
+  });
 }
 
 function renderLists() {
   const diets = [];
+  const forCaterer = [];
   const messages = [];
   const wishes = [];
   for (const inv of invitations) {
     const rsvp = rsvps.get(inv.code);
     if (!rsvp) continue;
     for (const p of peopleOf(rsvp)) {
-      if (p.diet && p.attendance !== 'nee') diets.push(`<li><strong>${escapeHtml(p.name)}</strong> ${escapeHtml(p.diet)}</li>`);
+      if (p.diet && p.attendance !== 'nee') {
+        const when = ATTENDANCE[p.attendance].toLowerCase();
+        diets.push(`<li><strong>${escapeHtml(p.name)}</strong> ${escapeHtml(p.diet)} <span class="muted">(${when})</span></li>`);
+        forCaterer.push(`${p.name}: ${p.diet} (${when})`);
+      }
     }
-    if (rsvp.song) messages.push(`<li><strong>${escapeHtml(inv.household)}</strong> 🎵 ${escapeHtml(rsvp.song)}</li>`);
+    if (rsvp.song) messages.push(`<li><strong>${escapeHtml(inv.household)}</strong> <span class="muted">Verzoeknummer:</span> ${escapeHtml(rsvp.song)}</li>`);
     if (rsvp.message) messages.push(`<li><strong>${escapeHtml(inv.household)}</strong> ${escapeHtml(rsvp.message)}</li>`);
     if (rsvp.wish) wishes.push(`<li><p>${escapeHtml(rsvp.wish)}</p><strong>${escapeHtml(inv.household)}</strong></li>`);
   }
   $('#wishes').innerHTML = wishes.join('') || '<li class="muted">Nog geen wensen.</li>';
   $('#diets').innerHTML = diets.join('') || '<li class="muted">Nog geen dieetwensen.</li>';
+  const copy = $('#copy-diets');
+  copy.hidden = !forCaterer.length;
+  copy.textContent = `Kopieer voor de cateraar (${forCaterer.length})`;
+  copy.dataset.text = `Dieetwensen bruiloft ${CONTENT.couple}\n${forCaterer.join('\n')}`;
   $('#messages').innerHTML = messages.join('') || '<li class="muted">Nog geen nummers of berichten.</li>';
 }
 
@@ -373,9 +454,36 @@ $('#filters').addEventListener('click', (event) => {
   const button = event.target.closest('[data-filter]');
   if (!button) return;
   filter = button.dataset.filter;
-  document.querySelectorAll('#filters button').forEach((b) => b.classList.toggle('active', b === button));
+  renderFilters();
+  $(`[data-filter="${filter}"]`).focus();
   renderTable();
 });
+
+$('#search').addEventListener('input', (event) => {
+  search = event.target.value;
+  renderTable();
+});
+
+$('#copy-diets').addEventListener('click', async ({ target }) => {
+  try {
+    await navigator.clipboard.writeText(target.dataset.text);
+    target.textContent = 'Gekopieerd';
+    setTimeout(renderLists, 1500);
+  } catch {
+    prompt('Kopieer de lijst:', target.dataset.text);
+  }
+});
+
+$('#open-add').addEventListener('click', () => {
+  stopEdit();
+  openForm();
+});
+
+function openForm() {
+  $('#add-fold').open = true;
+  $('#add-fold').scrollIntoView({ block: 'start' });
+  $('#add-household').focus({ preventScroll: true });
+}
 
 $('#invitations').addEventListener('click', async (event) => {
   const copy = event.target.closest('[data-copy]');
@@ -390,17 +498,37 @@ $('#invitations').addEventListener('click', async (event) => {
       prompt('Kopieer de link:', link);
     }
   }
+  // na het openen van WhatsApp vragen we of het bericht echt is verstuurd
+  const send = event.target.closest('[data-send]');
+  if (send && !invitations.find((i) => i.code === send.dataset.send).sentAt) {
+    setTimeout(() => {
+      asking = send.dataset.send;
+      renderTable();
+    }, 300);
+  }
+  if (event.target.closest('[data-notsent]')) {
+    asking = null;
+    renderTable();
+  }
+  const sent = event.target.closest('[data-sent]');
+  if (sent) {
+    const inv = invitations.find((i) => i.code === sent.dataset.sent);
+    asking = null;
+    await setSent(inv.code, inv.sentAt ? null : new Date().toISOString());
+  }
   const edit = event.target.closest('[data-edit]');
   if (edit) startEdit(invitations.find((i) => i.code === edit.dataset.edit));
-  const remove = event.target.closest('[data-remove]');
-  if (remove) {
-    const inv = invitations.find((i) => i.code === remove.dataset.remove);
-    if (!confirm(`Uitnodiging voor ${inv.household} verwijderen? Een eventueel antwoord verdwijnt ook.`)) return;
-    await attempt(async () => {
-      await source.remove(inv.code);
-      await refresh();
-    });
-  }
+});
+
+$('#add-remove').addEventListener('click', async () => {
+  const inv = editing;
+  if (!confirm(`Uitnodiging voor ${inv.household} verwijderen? Een eventueel antwoord verdwijnt ook.`)) return;
+  await attempt(async () => {
+    await source.remove(inv.code);
+    stopEdit();
+    $('#add-fold').open = false;
+    await refresh();
+  });
 });
 
 let editing = null; // de uitnodiging die in het formulier wordt bewerkt, of null bij toevoegen
@@ -410,13 +538,14 @@ function startEdit(inv) {
   $('#add-title').textContent = 'Uitnodiging bewerken';
   $('#add-submit').textContent = 'Wijzigingen opslaan';
   $('#add-cancel').hidden = false;
+  $('#add-remove').hidden = false;
   $('#add-household').value = inv.household;
   $('#add-guests').value = inv.guests.join(', ');
   $('#add-greeting').value = inv.greeting ?? '';
   document.querySelector(`input[name="add-type"][value="${inv.type}"]`).checked = true;
   $('#add-plus').checked = inv.plusOne;
   $('#add-error').textContent = '';
-  $('#add-title').scrollIntoView({ block: 'start' });
+  openForm();
 }
 
 function stopEdit() {
@@ -425,6 +554,7 @@ function stopEdit() {
   $('#add-title').textContent = 'Uitnodiging toevoegen';
   $('#add-submit').textContent = 'Toevoegen';
   $('#add-cancel').hidden = true;
+  $('#add-remove').hidden = true;
   $('#add-error').textContent = '';
 }
 
@@ -591,7 +721,7 @@ $('#import-run').addEventListener('click', () =>
 
 // Eén regel per persoon, met puntkomma's zodat Excel het in kolommen zet.
 function downloadCsv(filename) {
-  const rows = [['Huishouden', 'Naam', 'Uitgenodigd voor', 'Overdag', 'Avond', 'Afgemeld', 'Dieetwensen', 'Introducé', 'Muziekwens', 'Bericht', 'Wens voor jullie', 'Code', 'Link']];
+  const rows = [['Huishouden', 'Naam', 'Uitgenodigd voor', 'Overdag', 'Avond', 'Afgemeld', 'Dieetwensen', 'Introducé', 'Muziekwens', 'Bericht', 'Wens voor jullie', 'Verstuurd op', 'Code', 'Link']];
   for (const inv of invitations) {
     const rsvp = rsvps.get(inv.code);
     const people = rsvp ? peopleOf(rsvp) : inv.guests.map((name) => ({ name }));
@@ -608,6 +738,7 @@ function downloadCsv(filename) {
         p === people[0] ? rsvp?.song ?? '' : '',
         p === people[0] ? rsvp?.message ?? '' : '',
         p === people[0] ? rsvp?.wish ?? '' : '',
+        inv.sentAt ? new Date(inv.sentAt).toLocaleDateString('nl-NL') : '',
         inv.code,
         inviteLink(inv.code),
       ]);

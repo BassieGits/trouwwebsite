@@ -1,5 +1,4 @@
 // Alle teksten van de uitnodiging staan hier, zodat ze makkelijk aan te passen zijn.
-// Regels met TODO zijn nog niet definitief.
 
 export const CONTENT = {
   couple: 'Maaike & Bas',
@@ -13,11 +12,11 @@ export const CONTENT = {
     portraitFocus: { position: '50% 50%', zoom: 1 }, // de foto is al vierkant rond jullie gezichten bijgesneden
     landscape: 'assets/foto-strand.jpg', // liggend, over de volle breedte
   },
-  showPhotoPlaceholders: true,
 
   venue: {
     name: 'Strandclub Witsand',
     address: ['Zeereep 103', '2202 NW Noordwijk'],
+    photo: 'assets/sfeer-ligbedden.jpg',
     siteUrl: 'https://witsand.nl/',
     mapsUrl: 'https://www.google.com/maps/search/?api=1&query=Strandclub+Witsand+Zeereep+103+Noordwijk',
   },
@@ -28,18 +27,19 @@ export const CONTENT = {
   },
 
   // `dagOnly: true` zien alleen daggasten. `photo` is optioneel.
+  // `kind: 'zonsondergang'` wordt een foto over de volle breedte, `kind: 'nacht'` de sterrenhemel waarmee de dag eindigt.
+  // 22:08 is de berekende tijd van de zonsondergang in Noordwijk op 25 juni 2027.
   // Hoofdonderdelen uit de trouwplanner; de avondgasten zijn welkom vanaf 20:15, zoals op de save the night.
   program: [
-    { time: '14:30', title: 'Ontvangst', text: 'Inloop vanaf 14:15, met een glas fizz aan zee', icon: 'glasses', photo: 'assets/sfeer-parasol.jpg', dagOnly: true },
-    { time: '15:00', title: 'Ceremonie', text: 'Het jawoord op het strand', icon: 'rings', photo: 'assets/sfeer-ceremonie.jpg', dagOnly: true },
-    { time: '16:00', title: 'Toost & borrel', text: 'Proosten met een bubbeltje op het strand', icon: 'cake', photo: 'assets/sfeer-vuurkorf.jpg', dagOnly: true },
-    { time: '18:00', title: 'Walking dinner', text: 'Proeven en bijpraten, met live cooking', icon: 'dinner', photo: 'assets/sfeer-lampions.jpg', dagOnly: true },
-    { time: '20:15', title: 'Avondfeest', text: 'Inloop om 20:15. Om 20:45 openen wij het feest, waarna we dansen tot middernacht', icon: 'music', photo: 'assets/sfeer-avondfeest.jpg' },
-    { time: '24:00', title: 'Einde', text: 'We sluiten de avond af met mooie herinneringen: tijd om naar huis te gaan', icon: 'moon', photo: 'assets/sfeer-zonsondergang.jpg' },
+    { time: '14:30', title: 'Ontvangst', text: 'Inloop vanaf 14:15, met een glas fizz aan zee', photo: 'assets/sfeer-parasol.jpg', dagOnly: true },
+    { time: '15:00', title: 'Ceremonie', text: 'Het jawoord op het strand', photo: 'assets/sfeer-ceremonie.jpg', dagOnly: true },
+    { time: '16:00', title: 'Toost & borrel', text: 'Proosten met een bubbeltje op het strand', photo: 'assets/sfeer-vuurkorf.jpg', dagOnly: true },
+    { time: '18:00', title: 'Walking dinner', text: 'Proeven en bijpraten, met live cooking', photo: 'assets/sfeer-lampions.jpg', dagOnly: true },
+    { time: '20:15', title: 'Avondfeest', text: 'Inloop om 20:15. Om 20:45 openen wij het feest, waarna we dansen tot middernacht', photo: 'assets/sfeer-avondfeest.jpg' },
+    { time: '22:08', title: 'Zonsondergang', text: 'De zon zakt in zee. Vergeet niet even te kijken', kind: 'zonsondergang', photo: 'assets/sfeer-zonsondergang.jpg' },
+    { time: '24:00', title: 'Einde', text: 'We sluiten de avond af met mooie herinneringen: tijd om naar huis te gaan', kind: 'nacht' },
   ],
 
-  // Onze happy moments: polaroids. `caption` (optioneel) zet een handgeschreven onderschrift eronder.
-  // `position` bepaalt welk deel van de foto zichtbaar blijft (zoals CSS object-position).
   // Hoe het begon: twee profielkaartjes om naar rechts te swipen, daarna "It's a match!".
   match: {
     intro: 'Weet je hoe het allemaal begon? In januari 2017, met slechts 2 swipes! Doe het ons maar na!',
@@ -79,6 +79,8 @@ export const CONTENT = {
     text: 'In januari 2017 swipeten we allebei naar rechts. De rest is geschiedenis.',
   },
 
+  // Onze happy moments: polaroids. `caption` (optioneel) zet een handgeschreven onderschrift eronder.
+  // `position` bepaalt welk deel van de foto zichtbaar blijft (zoals CSS object-position).
   moments: {
     title: 'Onze happy moments',
     intro: 'In die 10 jaar daarna kwamen er heel veel mooie momenten bij, van ons samen en met onze 5 kids. Van festivals tot strand, van samen op de scooter tot in het theater, van avondjes uit tot samen cozy op de bank: hieronder een kleine greep uit onze mooiste momenten. En op 25 juni 2027 komt daar natuurlijk de allermooiste bij!',
@@ -101,7 +103,8 @@ export const CONTENT = {
   dresscode: {
     title: 'Summer chic',
     text: 'Denk aan zomers, stijlvol en comfortabel, in zachte natuurlijke tinten. We vieren ons feest aan zee: houd rekening met zand onder je voeten en neem voor de avond iets warms mee.',
-    // TODO: kleuren naar wens aanpassen
+    // Leeg maken ([]) haalt de kleuren van de site.
+    colorsLabel: 'Ter inspiratie',
     colors: [
       { name: 'Ivoor', hex: '#f1ebe0' },
       { name: 'Zand', hex: '#d8c7ad' },
@@ -111,6 +114,7 @@ export const CONTENT = {
     ],
   },
 
+  // Een vraag met `wacht: true` is nog niet zichtbaar voor gasten. Haal dat weg zodra het antwoord er is.
   faq: [
     {
       q: 'Zijn kinderen welkom?',
@@ -129,7 +133,7 @@ export const CONTENT = {
         { label: 'Onze actiepagina voor het Prinses Máxima Centrum', url: 'https://particulier.maximaalinactie.nl/fundraisers/maaike-van-der-meer' },
       ],
     },
-    { q: 'Waar kan ik overnachten?', a: 'Informatie volgt.' }, // TODO
-    { q: 'Ik wil iets voorbereiden. Bij wie kan ik terecht?', a: 'De contactgegevens van onze ceremoniemeester volgen.' }, // TODO
+    { q: 'Waar kan ik overnachten?', a: 'Informatie volgt.', wacht: true },
+    { q: 'Ik wil iets voorbereiden. Bij wie kan ik terecht?', a: 'De contactgegevens van onze ceremoniemeester volgen.', wacht: true },
   ],
 };
