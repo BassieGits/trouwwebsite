@@ -372,7 +372,6 @@ async function showInvitation(invitation) {
   startCountdown(isDay);
   followProgram();
   setupReveal();
-  setupSun();
   setupDock();
   setupSwipe();
   setupViewer();
@@ -554,13 +553,11 @@ function renderProgram(program, isDay) {
   }).join('');
   return `
     <section class="day${isDay ? '' : ' day-evening'}" id="programma">
-      <div class="day-sun" id="day-sun" aria-hidden="true">${sunRays()}</div>
       <div class="day-head reveal">
         <p class="eyebrow">Programma</p>
         <h2 class="title">${isDay ? 'De dag' : 'De avond'}</h2>
       </div>
       <div class="day-track">
-        <div class="day-line" aria-hidden="true"></div>
         <ol class="timeline">
           ${program
             .filter((item) => !item.kind)
@@ -651,7 +648,6 @@ function renderMatch() {
         <div class="swipe-toast" aria-hidden="true"><span class="swipe-toast-text"></span><small>Maaike &amp; Bas</small></div>
         <div class="swipe-match" hidden>
           <div class="swipe-match-photos" aria-hidden="true">
-            ${sunRays()}
             ${match.profiles.map((p) => `<span>${picture(p.photo, { sizes: '220px', style: `object-position:${p.position ?? '50% 50%'}${p.zoom ? `;transform:scale(${p.zoom * 1.25});transform-origin:${p.position}` : ''}` })}</span>`).join('')}
           </div>
           <p class="swipe-match-title">${escapeHtml(match.title)}</p>
@@ -880,53 +876,6 @@ function followProgram() {
   };
   update();
   setInterval(update, 30_000);
-}
-
-// Eén zon loopt met het scrollen mee langs de lijn van het programma, buigt aan het eind af
-// en zakt precies in de zon op de foto van de zonsondergang.
-function setupSun() {
-  const sun = $('#day-sun');
-  const track = $('.day-track');
-  const line = $('.day-line');
-  const photo = $('.dusk img');
-  if (!sun || !photo) return;
-  // Maten van assets/sfeer-zonsondergang.jpg en de plek van de zon daarop. Vast, want de foto laadt pas als hij in de buurt komt.
-  const PHOTO = { width: 1058, height: 1400, sunX: 0.332, sunY: 0.351 };
-  const clamp = (value) => Math.max(0, Math.min(1, value));
-  const ease = (value) => value * value * (3 - 2 * value);
-  let queued = false;
-
-  const place = () => {
-    queued = false;
-    const middle = innerHeight / 2;
-    const trackBox = track.getBoundingClientRect();
-    const lineBox = line.getBoundingClientRect();
-    if (trackBox.top > innerHeight || trackBox.bottom < -innerHeight) return sun.style.setProperty('opacity', 0);
-    const box = photo.getBoundingClientRect();
-    const scale = Math.max(box.width / PHOTO.width, box.height / PHOTO.height);
-    const [px, py] = getComputedStyle(photo).objectPosition.split(' ').map((v) => parseFloat(v) / 100);
-    const target = {
-      x: box.left + (box.width - PHOTO.width * scale) * px + PHOTO.width * scale * PHOTO.sunX,
-      y: box.top + (box.height - PHOTO.height * scale) * py + PHOTO.height * scale * PHOTO.sunY,
-    };
-    const start = innerHeight * 1.05; // vanaf hier trekt de echte zon aan de getekende
-    const progress = clamp((start - target.y) / (start - middle));
-    const bend = ease(clamp((progress - 0.3) / 0.7));
-    const x = lineBox.left + (target.x - lineBox.left) * bend;
-    const y = Math.max(middle, trackBox.top + 36);
-    const size = 1 + bend * 1.1;
-    sun.style.opacity = 1 - clamp((progress - 0.76) / 0.2);
-    sun.style.setProperty('--rays', 1 - clamp((progress - 0.45) / 0.4));
-    sun.style.transform = `translate(${x}px, ${y}px) scale(${size})`;
-  };
-  const queue = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(place);
-  };
-  addEventListener('scroll', queue, { passive: true });
-  addEventListener('resize', queue);
-  queue();
 }
 
 function setupReveal() {
@@ -1326,7 +1275,6 @@ function renderConfirmation(invitation, rsvp, justSent = false) {
 
   $('#rsvp-card').innerHTML = `
     <div class="confirmation${justSent ? ' is-new' : ''}">
-      ${attending.length ? `<div class="confirm-sun" aria-hidden="true">${sunRays()}</div>` : ''}
       <h3 tabindex="-1">${title}</h3>
       <p>${text}</p>
       <ul class="summary">

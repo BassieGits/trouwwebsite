@@ -16,12 +16,13 @@ const G = {
   bottomTip: [386, 660],
   leftTip: [365, 695],
   rightTip: [409, 700],
+  // precieze omtrek van de envelop; alles daarbuiten (het strand op de foto) valt weg
+  outline: [[0, 165], [50, 164.5], [54, 161.5], [714, 161.5], [719, 166], [768, 166], [768, 1214], [735, 1211], [709, 1207], [711, 1214.5], [60, 1215], [62, 1207.5], [48, 1208], [10, 1212.5], [0, 1213.5]],
   seal: [383, 686, 117], // midden en straal
   // het puntje van de pampaspluim valt over de vouwlijn van de bovenklep; dat stukje gaat mee met de rechterklep
   notch: [[614, 330], [585, 340], [572, 356], [580, 372], [595, 372]],
   foil: [[30, 565, 150, 245], [600, 560, 128, 260]], // schelp en blad: x, y, breedte, hoogte
   linen: [170, 190, 420, 150], // schoon stuk linnen, voor de binnenkant van de kleppen
-  water: [[380, 20, 388, 130], [480, 1235, 288, 120]], // zee boven en onder de envelop, voor de schittering
 };
 
 export async function buildEnvelope(stage, src) {
@@ -48,6 +49,7 @@ export async function buildEnvelope(stage, src) {
   fillWithLinen(paperData, originalData, g.linen, sx, sy, sr + 6 * k);
   const paper = makeCanvas(w, h);
   paper.getContext('2d').putImageData(paperData, 0, 0);
+  cutOut(paper, g.outline);
 
   const notch = g.notch;
   const flaps = {
@@ -76,7 +78,9 @@ export async function buildEnvelope(stage, src) {
 
     // De binnenkant wordt in CSS 180° gedraaid; daarom de vorm vooraf spiegelen.
     const vertical = name === 'top' || name === 'bottom';
-    const mirrored = points.map(([x, y]) => (vertical ? [x, h - y] : [w - x, y]));
+    // (zonder het uitsteeksel rond de pampaspluim: dat zit alleen aan de voorkant)
+    const outer = points.filter((point) => !notch.includes(point));
+    const mirrored = outer.map(([x, y]) => (vertical ? [x, h - y] : [w - x, y]));
     const back = document.createElement('div');
     back.className = 'env-layer env-flap-back';
     back.style.clipPath = `polygon(${mirrored.map(([x, y]) => pct(x, y)).join(', ')})`;
@@ -116,22 +120,10 @@ export async function buildEnvelope(stage, src) {
   bloom.className = 'env-layer env-bloom';
   scene.querySelector('.env-glow-slot').replaceWith(bloom, glow);
 
-  /* Achtergrond en schittering op de zee */
-  original.className = 'env-layer env-base';
-  scene.prepend(original);
-  const sea = scene.querySelector('.env-sea');
-  const random = seeded(7);
-  g.water.forEach(([x, y, ww, hh], area) => {
-    const count = area === 0 ? 12 : 8;
-    for (let i = 0; i < count; i++) {
-      const spark = document.createElement('i');
-      spark.style.left = `${((x + random() * ww) / w) * 100}%`;
-      spark.style.top = `${((y + random() * hh) / h) * 100}%`;
-      spark.style.animationDelay = `${(random() * 4).toFixed(2)}s`;
-      spark.style.animationDuration = `${(2.6 + random() * 2.4).toFixed(2)}s`;
-      sea.append(spark);
-    }
-  });
+  /* De envelop zelf, onder de losse lagen */
+  const base = cutOut(canvasFrom(img, w, h), g.outline);
+  base.className = 'env-layer env-base';
+  scene.prepend(base);
 
   // Plekken doorgeven aan de CSS.
   stage.style.setProperty('--env-top', `${(g.top / h) * 100}%`);
@@ -161,6 +153,15 @@ export async function buildEnvelope(stage, src) {
       cancelAnimationFrame(frame);
     },
   };
+}
+
+// Houdt van een tekening alleen het deel binnen de omtrek over.
+function cutOut(canvas, outline) {
+  const ctx = canvas.getContext('2d');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fill(pathOf(outline));
+  ctx.globalCompositeOperation = 'source-over';
+  return canvas;
 }
 
 function pathOf(points) {
@@ -380,10 +381,6 @@ function drawSealShine(t, halves, sources, sx, sy, sr) {
     ctx.fillStyle = band;
     ctx.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
   });
-}
-
-function seeded(seed) {
-  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
 
 function makeCanvas(w, h) {
